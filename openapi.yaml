@@ -1,0 +1,257 @@
+openapi: 3.1.0
+info:
+  title: Booking API
+  version: 1.0.0
+  description: |
+    Book appointments on a single calendar. Bookings run Monday to Friday,
+    09:00 to 17:00 UTC, on 30-minute boundaries. Overlapping active bookings
+    are rejected with 409.
+
+    Write requests (POST, PATCH, DELETE) need an `X-API-Key` header when the
+    server is started with `API_KEY` set.
+  license:
+    name: MIT
+servers:
+  - url: http://localhost:3000
+tags:
+  - name: Services
+  - name: Bookings
+  - name: Availability
+paths:
+  /health:
+    get:
+      summary: Health check
+      operationId: getHealth
+      responses:
+        '200':
+          description: Server is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+  /api/services:
+    get:
+      tags: [Services]
+      summary: List bookable services
+      operationId: listServices
+      responses:
+        '200':
+          description: All services
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Service' }
+  /api/availability:
+    get:
+      tags: [Availability]
+      summary: Free start times for a service on a date
+      operationId: getAvailability
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date }, example: '2030-01-07' }
+        - { name: serviceId, in: query, required: true, schema: { type: string }, example: website-review }
+      responses:
+        '200':
+          description: Start times that are in the future, inside opening hours and free of conflicts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  date: { type: string, format: date }
+                  serviceId: { type: string }
+                  durationMinutes: { type: integer }
+                  slots:
+                    type: array
+                    items: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/ValidationError' }
+  /api/bookings:
+    get:
+      tags: [Bookings]
+      summary: List bookings
+      operationId: listBookings
+      parameters:
+        - { name: date, in: query, schema: { type: string, format: date } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/Status' } }
+        - { name: serviceId, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: Bookings sorted by start time
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Booking' }
+                  total: { type: integer }
+                  limit: { type: integer }
+                  offset: { type: integer }
+        '400': { $ref: '#/components/responses/ValidationError' }
+    post:
+      tags: [Bookings]
+      summary: Create a booking
+      operationId: createBooking
+      security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewBooking' }
+      responses:
+        '201':
+          description: Created. Status starts as `pending`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Booking' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+  /api/bookings/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Bookings]
+      summary: Get one booking
+      operationId: getBooking
+      responses:
+        '200':
+          description: The booking
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Booking' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Bookings]
+      summary: Confirm, cancel, add notes or reschedule
+      description: Only `status`, `notes` and `start` can change. Cancelled bookings cannot be changed.
+      operationId: updateBooking
+      security: [{ ApiKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                status: { $ref: '#/components/schemas/Status' }
+                notes: { type: string, maxLength: 500 }
+                start: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Updated booking
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Booking' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Bookings]
+      summary: Delete a booking permanently
+      operationId: deleteBooking
+      security: [{ ApiKey: [] }]
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  schemas:
+    Status:
+      type: string
+      enum: [pending, confirmed, cancelled]
+    Service:
+      type: object
+      properties:
+        id: { type: string, example: website-review }
+        name: { type: string, example: Website review }
+        durationMinutes: { type: integer, example: 60 }
+        priceUsd: { type: number, example: 120 }
+    NewBooking:
+      type: object
+      required: [serviceId, customerName, customerEmail, start]
+      properties:
+        serviceId: { type: string, example: website-review }
+        customerName: { type: string, minLength: 2, maxLength: 100, example: Ada Lovelace }
+        customerEmail: { type: string, format: email, example: ada@example.com }
+        start: { type: string, format: date-time, example: '2030-01-07T10:00:00Z' }
+        notes: { type: string, maxLength: 500 }
+    Booking:
+      allOf:
+        - $ref: '#/components/schemas/NewBooking'
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            end: { type: string, format: date-time }
+            status: { $ref: '#/components/schemas/Status' }
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: VALIDATION_ERROR }
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string }
+                  message: { type: string }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ValidationError:
+      description: Input failed validation. `details` lists every problem.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing or wrong X-API-Key
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: No such booking
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Overlaps another booking (SLOT_TAKEN) or the booking is cancelled (INVALID_TRANSITION)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
